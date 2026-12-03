@@ -74,9 +74,10 @@ sudo containerlab destroy -t lab/standorte.clab.yml
 
 ## Verification output
 
-On a freshly deployed lab the script first waits for OSPF to converge,
-printing a single line while it polls. Once the adjacencies are up the
-run looks like this:
+On a freshly deployed lab the script waits for OSPF to converge and, if the
+routes are not in the forwarding table yet, retries the first ping; both
+waits print one line while they poll. Once the lab has settled, a run looks
+like this:
 
 ```
 Verifying the standorte lab

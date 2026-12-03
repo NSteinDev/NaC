@@ -48,6 +48,12 @@ PING_CHECKS = [
 PING_COUNT = 3
 PING_TIMEOUT_SECONDS = 2
 
+# An established adjacency does not mean the routes are already in the
+# forwarding table: the SPF run happens right after. The first ping can
+# therefore fail on a freshly configured lab, so it is retried.
+PING_ATTEMPTS = 6
+PING_RETRY_INTERVAL_SECONDS = 5
+
 
 def run_in_container(node, command):
     """Run a command inside a lab container.
@@ -150,21 +156,35 @@ def report_ospf(readings):
 
 
 def check_ping(source, target, description):
-    """Check that one host can reach an address."""
+    """Check that one host can reach an address, retrying while routes settle."""
     command = [
         "ping",
         "-c", str(PING_COUNT),
         "-W", str(PING_TIMEOUT_SECONDS),
         target,
     ]
-    exit_code, stdout, stderr = run_in_container(source, command)
-    if exit_code != 0:
-        print("FAIL  Ping {0} ({1} -> {2})".format(description, source, target))
-        print((stdout + stderr).strip())
-        return False
 
-    print("OK    Ping {0} ({1} -> {2})".format(description, source, target))
-    return True
+    attempt = 1
+    announced_waiting = False
+
+    while True:
+        exit_code, stdout, stderr = run_in_container(source, command)
+
+        if exit_code == 0:
+            print("OK    Ping {0} ({1} -> {2})".format(description, source, target))
+            return True
+
+        if attempt >= PING_ATTEMPTS:
+            print("FAIL  Ping {0} ({1} -> {2})".format(description, source, target))
+            print((stdout + stderr).strip())
+            return False
+
+        if not announced_waiting:
+            print("Waiting for the routes to be installed, retrying the ping")
+            announced_waiting = True
+
+        attempt = attempt + 1
+        time.sleep(PING_RETRY_INTERVAL_SECONDS)
 
 
 def main():
