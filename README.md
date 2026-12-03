@@ -72,7 +72,11 @@ Tear the lab down again:
 sudo containerlab destroy -t lab/standorte.clab.yml
 ```
 
-## Example verification output
+## Verification output
+
+On a freshly deployed lab the script first waits for OSPF to converge,
+printing a single line while it polls. Once the adjacencies are up the
+run looks like this:
 
 ```
 Verifying the standorte lab
@@ -89,8 +93,9 @@ OK    Ping site B host to site A host (pc-b -> 10.1.1.10)
 All checks passed.
 ```
 
-If OSPF has not converged, the script prints the raw `show ip ospf neighbor`
-output of the affected router and exits with code 1.
+If the adjacencies are not up within two minutes, the script prints the raw
+`show ip ospf neighbor` output of the affected router and exits with code 1,
+so a failed run is visible to a CI job and not just to a reader.
 
 ## Repository layout
 
@@ -101,7 +106,7 @@ ansible/inventory.yml         Static inventory, Docker connection
 ansible/host_vars/            Interfaces, OSPF router id and networks per router
 ansible/templates/frr.conf.j2 FRR configuration template
 ansible/configure_ospf.yml    Renders and applies the configuration
-verify/verify_connectivity.py OSPF adjacency and end to end reachability checks
+verify/verify_connectivity.py Waits for OSPF, then checks adjacencies and reachability
 ```
 
 Containerlab writes its runtime state to `lab/clab-standorte/`. That directory

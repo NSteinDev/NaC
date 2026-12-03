@@ -4,7 +4,9 @@
 The script checks two things, in this order:
 
 1. Every FRR router has reached the OSPF adjacencies it is supposed to
-   have (state "Full").
+   have (state "Full"). OSPF needs a moment after a configuration
+   change, so the script polls until the topology has converged or the
+   timeout is reached.
 2. Both site hosts can reach each other end to end.
 
 It talks to the lab through "docker exec", so no SSH daemon is needed
@@ -14,10 +16,14 @@ when at least one check fails, which makes the script usable in CI.
 
 import subprocess
 import sys
+import time
 
 # Containerlab prefixes every container with "clab-" and the lab name
 # from lab/standorte.clab.yml.
 CONTAINER_PREFIX = "clab-standorte-"
+
+# The routers, in the order they should be reported.
+ROUTERS = ["r-a", "wan", "r-b"]
 
 # Number of OSPF neighbours each router is expected to have.
 # r-a and r-b each face the transit router, wan faces both of them.
@@ -26,6 +32,12 @@ EXPECTED_NEIGHBOURS = {
     "wan": 2,
     "r-b": 1,
 }
+
+# An adjacency goes from Init over 2-Way and ExStart to Full. With the
+# default hello interval of 10 seconds this takes well under a minute,
+# so the timeout below is generous on purpose.
+CONVERGENCE_TIMEOUT_SECONDS = 120
+POLL_INTERVAL_SECONDS = 5
 
 # End to end reachability between the two site hosts.
 PING_CHECKS = [
@@ -40,7 +52,8 @@ PING_TIMEOUT_SECONDS = 2
 def run_in_container(node, command):
     """Run a command inside a lab container.
 
-    Returns a tuple of the exit code and the combined output.
+    Returns the exit code, the standard output and the standard error
+    as three separate values.
     """
     container = CONTAINER_PREFIX + node
     full_command = ["docker", "exec", container] + command
@@ -50,8 +63,7 @@ def run_in_container(node, command):
         text=True,
         check=False,
     )
-    output = result.stdout + result.stderr
-    return result.returncode, output
+    return result.returncode, result.stdout, result.stderr
 
 
 def count_full_neighbours(output):
@@ -68,23 +80,73 @@ def count_full_neighbours(output):
     return count
 
 
-def check_ospf_neighbours(node, expected_count):
-    """Check that one router has all expected OSPF adjacencies."""
-    exit_code, output = run_in_container(node, ["vtysh", "-c", "show ip ospf neighbor"])
+def read_neighbour_state(node):
+    """Ask one router about its OSPF neighbours.
+
+    Returns the number of established adjacencies and the raw output,
+    which is printed when a check fails.
+    """
+    exit_code, stdout, stderr = run_in_container(
+        node, ["vtysh", "-c", "show ip ospf neighbor"])
     if exit_code != 0:
-        print("FAIL  OSPF on {0}: vtysh returned {1}".format(node, exit_code))
-        print(output.strip())
-        return False
+        return -1, stdout + stderr
+    return count_full_neighbours(stdout), stdout
 
-    actual_count = count_full_neighbours(output)
-    if actual_count != expected_count:
-        print("FAIL  OSPF on {0}: {1} of {2} neighbours are Full".format(
-            node, actual_count, expected_count))
-        print(output.strip())
-        return False
 
-    print("OK    OSPF on {0}: {1} neighbour(s) Full".format(node, actual_count))
-    return True
+def wait_for_convergence():
+    """Poll all routers until OSPF has converged or the timeout is hit.
+
+    Returns a dictionary with the last reading per router: the number
+    of established adjacencies and the raw output.
+    """
+    deadline = time.monotonic() + CONVERGENCE_TIMEOUT_SECONDS
+    announced_waiting = False
+
+    while True:
+        readings = {}
+        everything_converged = True
+
+        for node in ROUTERS:
+            actual_count, output = read_neighbour_state(node)
+            readings[node] = {"count": actual_count, "output": output}
+            if actual_count != EXPECTED_NEIGHBOURS[node]:
+                everything_converged = False
+
+        if everything_converged:
+            return readings
+
+        if time.monotonic() >= deadline:
+            return readings
+
+        if not announced_waiting:
+            print("Waiting for OSPF to converge, up to {0} seconds".format(
+                CONVERGENCE_TIMEOUT_SECONDS))
+            announced_waiting = True
+
+        time.sleep(POLL_INTERVAL_SECONDS)
+
+
+def report_ospf(readings):
+    """Print one line per router and count the failures."""
+    failures = 0
+
+    for node in ROUTERS:
+        expected_count = EXPECTED_NEIGHBOURS[node]
+        actual_count = readings[node]["count"]
+
+        if actual_count == expected_count:
+            print("OK    OSPF on {0}: {1} neighbour(s) Full".format(node, actual_count))
+            continue
+
+        failures = failures + 1
+        if actual_count < 0:
+            print("FAIL  OSPF on {0}: vtysh could not be reached".format(node))
+        else:
+            print("FAIL  OSPF on {0}: {1} of {2} neighbours are Full".format(
+                node, actual_count, expected_count))
+        print(readings[node]["output"].strip())
+
+    return failures
 
 
 def check_ping(source, target, description):
@@ -95,10 +157,10 @@ def check_ping(source, target, description):
         "-W", str(PING_TIMEOUT_SECONDS),
         target,
     ]
-    exit_code, output = run_in_container(source, command)
+    exit_code, stdout, stderr = run_in_container(source, command)
     if exit_code != 0:
         print("FAIL  Ping {0} ({1} -> {2})".format(description, source, target))
-        print(output.strip())
+        print((stdout + stderr).strip())
         return False
 
     print("OK    Ping {0} ({1} -> {2})".format(description, source, target))
@@ -112,10 +174,8 @@ def main():
     failures = 0
 
     print("OSPF adjacencies")
-    for node in ["r-a", "wan", "r-b"]:
-        expected_count = EXPECTED_NEIGHBOURS[node]
-        if not check_ospf_neighbours(node, expected_count):
-            failures = failures + 1
+    readings = wait_for_convergence()
+    failures = failures + report_ospf(readings)
 
     print("")
     print("End to end reachability")
