@@ -1,0 +1,30 @@
+---
+- name: Configure interfaces and OSPF on the FRR routers
+  hosts: routers
+  gather_facts: false
+
+  tasks:
+    - name: Render the FRR configuration
+      ansible.builtin.template:
+        src: templates/frr.conf.j2
+        dest: "{{ frr_config_path }}"
+        owner: frr
+        group: frr
+        mode: "0640"
+      register: frr_config
+
+    - name: Apply the configuration with vtysh
+      ansible.builtin.command:
+        cmd: vtysh -b
+      when: frr_config.changed
+      changed_when: true
+
+    - name: Show the OSPF router id that is now active
+      ansible.builtin.command:
+        cmd: vtysh -c "show ip ospf"
+      register: ospf_status
+      changed_when: false
+
+    - name: Report the OSPF router id
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} reports: {{ ospf_status.stdout_lines[0] }}"

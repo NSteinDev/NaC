@@ -1,0 +1,15 @@
+---
+# Site B edge router.
+ospf_router_id: 10.255.0.6
+
+interfaces:
+  - name: eth1
+    address: 10.2.2.1/24
+    description: "LAN site B"
+  - name: eth2
+    address: 10.255.0.6/30
+    description: "WAN link to wan"
+
+ospf_networks:
+  - 10.2.2.0/24
+  - 10.255.0.4/30

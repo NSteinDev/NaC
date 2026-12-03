@@ -1,0 +1,15 @@
+# Containerlab writes its runtime state here. It contains generated
+# TLS material and authorized_keys and must never be committed.
+lab/clab-*/
+
+# Keys and certificates
+*.key
+*.pem
+authorized_keys
+
+# Python
+__pycache__/
+*.pyc
+
+# Ansible
+*.retry

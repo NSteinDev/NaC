@@ -1,0 +1,17 @@
+---
+# The routers are reached through the Docker socket, not over SSH.
+# Containerlab names each container "clab-<lab name>-<node name>",
+# so the container names below follow from lab/standorte.clab.yml.
+all:
+  children:
+    routers:
+      hosts:
+        r-a:
+          ansible_host: clab-standorte-r-a
+        wan:
+          ansible_host: clab-standorte-wan
+        r-b:
+          ansible_host: clab-standorte-r-b
+      vars:
+        ansible_connection: community.docker.docker
+        ansible_user: root

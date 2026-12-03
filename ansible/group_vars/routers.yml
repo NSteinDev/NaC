@@ -1,0 +1,6 @@
+---
+# All routers live in a single OSPF backbone area. The lab is small
+# enough that a multi-area design would add complexity without
+# showing anything new.
+ospf_area: "0.0.0.0"
+frr_config_path: /etc/frr/frr.conf
